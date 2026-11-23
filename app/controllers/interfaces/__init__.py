@@ -1,0 +1,4 @@
+from app.controllers.interfaces.auth_controller import IAuthController
+from app.controllers.interfaces.cashier_controller import ICashierController
+from app.controllers.interfaces.admin_controller import IAdminController
+from app.controllers.interfaces.report_controller import IReportController

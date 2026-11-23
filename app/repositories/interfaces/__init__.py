@@ -1,0 +1,7 @@
+from app.repositories.interfaces.base_repository import IRepository
+from app.repositories.interfaces.user_repository import IUserRepository
+from app.repositories.interfaces.product_repository import IProductRepository
+from app.repositories.interfaces.sale_repository import ISaleRepository
+from app.repositories.interfaces.supply_repository import ISupplyRepository
+from app.repositories.interfaces.report_repository import IReportRepository
+from app.repositories.interfaces.notification_repository import INotificationRepository

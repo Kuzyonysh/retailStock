@@ -1,0 +1,3 @@
+from app.factories.repository_factory import RepositoryFactory
+from app.factories.service_factory import ServiceFactory
+from app.factories.controller_factory import ControllerFactory

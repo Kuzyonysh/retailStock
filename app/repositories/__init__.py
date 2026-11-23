@@ -1,0 +1,7 @@
+from app.repositories.user_repository import UserRepository
+from app.repositories.product_repository import ProductRepository
+from app.repositories.sale_repository import SaleRepository
+from app.repositories.supply_repository import SupplyRepository
+from app.repositories.report_repository import ReportRepository
+from app.repositories.notification_repository import NotificationRepository
+from app.repositories.supplier_order_repository import SupplierOrderRepository

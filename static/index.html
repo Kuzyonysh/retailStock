@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RetailStock</title>
+<style>
+:root{--g:#0f6b60;--bg:#eef4f3;--line:#b9cfcb;--warn:#ffeed0;--warnb:#e0a840;--tx:#1b2b29;--mut:#4f6461}
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#fff;color:var(--tx)}
+#app{max-width:900px;margin:24px auto;min-height:420px;display:flex;flex-direction:column;background:var(--bg)}
+header{background:var(--g);color:#fff;padding:18px 20px;display:flex;justify-content:space-between;font-weight:700;font-size:18px}
+header small{font-size:14px;font-weight:400}
+main{padding:16px 20px;flex:1;display:flex;flex-direction:column;gap:12px}
+label{font-size:13px;color:var(--mut);display:block;margin-bottom:6px}
+input,select{width:100%;padding:11px 12px;font-size:15px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--tx)}
+.box{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-size:15px}
+.box.small{font-size:13px;color:var(--mut)}
+.warn{background:var(--warn);border-color:var(--warnb)}
+.row{display:flex;gap:12px;align-items:flex-end}
+.row>*{flex:1}
+.row>button{flex:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.sp{justify-content:space-between;display:flex}
+.hint{font-size:13px;color:var(--mut)}
+.foot{margin-top:auto;display:flex;gap:12px;justify-content:flex-end;padding-top:40px}
+button{font:inherit;font-size:15px;padding:11px 18px;border-radius:8px;border:1px solid var(--g);background:var(--g);color:#fff;cursor:pointer}
+button.o{background:#fff;color:var(--g)}
+button.menu{width:100%;padding:14px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #f2b705}
+.bar{height:14px;background:var(--g);display:inline-block}
+.bars{display:grid;grid-template-columns:90px 1fr;gap:8px 0;align-items:center;font-size:15px}
+.center{margin:auto;text-align:center}
+.card{width:min(420px,100%);margin:40px auto 0}
+.err{color:#a33;font-size:13px;min-height:16px;white-space:pre-wrap}
+@media(max-width:600px){#app{margin:0;min-height:100vh}.grid{grid-template-columns:1fr}.row{align-items:stretch}.foot{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const A = document.getElementById('app');
+let S = {view:'load'}, U = null, T = null;
+
+const $ = selector => document.querySelector(selector);
+const fmt = value => (+value).toLocaleString('ru-RU',{maximumFractionDigits:2});
+const u = product => (product.unit || '').replace('.','') || 'шт';
+
+const head = (title, role='') =>
+    `<header><span>${title}</span><small>${role}</small></header>`;
+
+const who = () => {
+    if (!U) return '';
+    if (U.role === 'admin') return 'Администратор: ' + U.name;
+    if (U.role === 'owner') return 'Владелец: ' + U.name;
+    return 'Кассир: ' + U.name;
+};
+
+function show(title, role, body) {
+    A.innerHTML = head(title, role) + `<main>${body}</main>`;
+}
+
+async function api(path, options = {}) {
+    let response;
+
+    try {
+        response = await fetch('/api' + path, {
+            method: options.body ? (options.method || 'POST') : (options.method || 'GET'),
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Token': T || ''
+            },
+            body: options.body ? JSON.stringify(options.body) : undefined
+        });
+    } catch (error) {
+        throw {fatal:true, msg:'Не удалось связаться с сервером. Проверьте, запущен ли FastAPI.'};
+    }
+
+    const responseText = await response.text();
+    let data = {};
+
+    try {
+        data = responseText ? JSON.parse(responseText) : {};
+    } catch {
+        data = {detail:responseText || 'Сервер вернул некорректный ответ'};
+    }
+
+    if (!response.ok) {
+        let message = data.detail;
+
+        if (Array.isArray(message)) {
+            message = message.map(item => item.msg || JSON.stringify(item)).join(', ');
+        }
+
+        throw {
+            status:response.status,
+            msg:message || `Ошибка HTTP ${response.status}`
+        };
+    }
+
+    return data;
+}
+
+function fail(error) {
+    const message = error.status
+        ? `HTTP ${error.status}: ${error.msg || 'Ошибка запроса'}`
+        : (error.msg || 'Произошла ошибка');
+
+    if ($('#e')) {
+        $('#e').textContent = message;
+    } else {
+        show('Ошибка', '', `<div class="box warn card">${message}</div>${foot('<button id="back">Ко входу</button>')}`);
+        $('#back').onclick = () => go('login');
+    }
+}
+
+const foot = (...buttons) =>
+    `<div class="foot">${buttons.join('')}</div><div class="err" id="e"></div>`;
+
+const sel = (products, id, current) =>
+    `<div><label>Товар</label><select id="${id}">${
+        products.map(product =>
+            `<option value="${product.id}" ${product.id == current ? 'selected' : ''}>${product.name}</option>`
+        ).join('')
+    }</select></div>`;
+
+const V = {
+    load() {
+        show('RetailStock', '', '<div class="center"><b>Загрузка…</b><div class="hint">Проверка подключения к базе данных</div></div>');
+    },
+
+    login() {
+        show('RetailStock — Вход', '', `
+            <div class="box card">
+                <label>Логин</label>
+                <input id="l" autocomplete="username" placeholder="Введите логин">
+                <br><br>
+                <label>Пароль</label>
+                <input id="p" type="password" autocomplete="current-password" placeholder="Введите пароль">
+                <div class="err" id="e"></div>
+                <div style="text-align:right;margin-top:14px">
+                    <button id="ok">Войти</button>
+                </div>
+            </div>
+            <div class="hint center">Роль (кассир / администратор / владелец ) определяется по учетной записи</div>
+        `);
+
+        $('#ok').onclick = async () => {
+            try {
+                const data = await api('/login', {
+                    body:{
+                        login:$('#l').value.trim(),
+                        password:$('#p').value
+                    }
+                });
+
+                T = data.token;
+                U = data;
+
+                if (data.role === 'admin') {
+                    go('admin');
+                } else {
+                    // Кассир и владелец могут искать товары.
+                    // Кнопка продажи будет доступна только кассиру.
+                    go('cashier');
+                }
+            } catch (error) {
+                fail(error);
+            }
+        };
+
+        $('#p').onkeydown = event => {
+            if (event.key === 'Enter') $('#ok').click();
+        };
+    },
+
+    async cashier() {
+        const product = S.res;
+        const lastSale = S.last;
+        const isOwner = U && U.role === 'owner';
+        const title = isOwner ? 'Просмотр товаров' : 'Интерфейс кассира';
+
+        show(title, who(), `
+            <div>
+                <label>Поиск товара по названию или артикулу</label>
+                <div class="row">
+                    <input id="q" value="${S.q || ''}" placeholder="Например, Молоко или ML-001">
+                    <button id="find">Найти</button>
+                </div>
+            </div>
+
+            ${product ? `
+                <div class="box">
+                    <b>${product.name}</b>
+                    <div class="sp">
+                        <span>Артикул: ${product.article}</span>
+                        <span>Цена: ${fmt(product.price)} руб.</span>
+                    </div>
+                    <div>Остаток: ${fmt(product.quantity)} ${u(product)}</div>
+                    <div>${product.below_min ? '<b style="color:#a33">Ниже минимального остатка</b>' : 'Остаток в норме'}</div>
+                </div>
+            ` : ''}
+
+            ${lastSale ? `<div class="box small">Последняя продажа: ${lastSale}</div>` : ''}
+
+            ${isOwner
+                ? foot('<button class="o" id="out">Выйти</button>')
+                : foot('<button class="o" id="out">Выйти</button>', '<button id="sell">Продать 1 шт.</button>')
+            }
+        `);
+
+        $('#find').onclick = async () => {
+            S.q = $('#q').value.trim();
+
+            if (!S.q) {
+                S.res = null;
+                V.cashier();
+                $('#e').textContent = 'Введите название или артикул товара';
+                return;
+            }
+
+            try {
+                const products = await api('/products?q=' + encodeURIComponent(S.q));
+
+                if (!products.length) {
+                    S.res = null;
+                    V.cashier();
+                    $('#e').textContent = 'Товар не найден';
+                    return;
+                }
+
+                S.res = products[0];
+                V.cashier();
+            } catch (error) {
+                fail(error);
+            }
+        };
+
+        $('#q').onkeydown = event => {
+            if (event.key === 'Enter') $('#find').click();
+        };
+
+        $('#out').onclick = () => go('bye');
+
+        if (!isOwner) {
+            $('#sell').onclick = async () => {
+                if (!S.res) {
+                    $('#e').textContent = 'Сначала найдите товар';
+                    return;
+                }
+
+                try {
+                    const result = await api('/sales', {
+                        body:{
+                            items:[{product_id:S.res.id, quantity:1}]
+                        }
+                    });
+
+                    S.last = `${result.product} — 1 ${u({unit:result.unit})}, остаток ${fmt(result.new_quantity)} ${u({unit:result.unit})}`;
+                    S.res = await api('/products/' + S.res.id);
+                    V.cashier();
+                } catch (error) {
+                    fail(error);
+                }
+            };
+        }
+    },
+
+    absent() {
+        show('Интерфейс кассира', who(), `
+            <div><label>Поиск товара</label><input value="${S.q || ''}" readonly></div>
+            <div class="box warn">
+                <b>${S.res.name} — нет в наличии</b>
+                <div>Товар закончился или его остаток равен нулю.</div>
+            </div>
+            ${foot('<button id="b">Назад</button>')}
+        `);
+        $('#b').onclick = () => go('cashier');
+    },
+
+    async admin() {
+        let notifications;
+
+        try {
+            notifications = await api('/notifications');
+        } catch (error) {
+            show('Панель администратора', who(), foot('<button class="o" id="out">Выйти</button>'));
+            fail(error);
+            $('#out').onclick = () => go('bye');
+            return;
+        }
+
+        S.n = notifications[0];
+        const flash = S.flash;
+        S.flash = null;
+
+        show('Панель администратора', who(), `
+            ${flash ? `<div class="box">${flash}</div>` : ''}
+            ${S.n ? `
+                <div class="box warn">
+                    <b>Уведомление:</b> ${S.n.message}
+                    <br><br>
+                    <button id="ord">Заказать у поставщика</button>
+                </div>
+            ` : ''}
+            <div class="grid">
+                <button class="o menu" id="m1">Карточки товаров</button>
+                <button class="o menu" id="m2">Принять поставку</button>
+                <button class="o menu" id="m3">Списать товар</button>
+                <button class="o menu" id="m4">Отчёты</button>
+            </div>
+            ${foot('<button class="o" id="out">Выйти</button>')}
+        `);
+
+        if (S.n) $('#ord').onclick = () => go('order', {pid:S.n.product_id});
+        $('#m1').onclick = () => go('card');
+        $('#m2').onclick = () => go('supply');
+        $('#m3').onclick = () => go('wo');
+        $('#m4').onclick = () => go('reports');
+        $('#out').onclick = () => go('bye');
+    },
+
+    async card() {
+        try {
+            const products = await api('/products');
+            const product = products.find(item => item.id == S.pid) || products[0];
+
+            if (!product) throw {msg:'В базе пока нет товаров'};
+
+            S.pid = product.id;
+
+            show('Карточка товара', product.name, `
+                ${sel(products, 'ps', product.id)}
+                <div class="grid">
+                    <div><label>Название</label><input id="n" value="${product.name}"></div>
+                    <div><label>Артикул</label><input id="a" value="${product.article}"></div>
+                    <div><label>Цена, руб.</label><input id="pr" type="number" step="0.01" value="${product.price}"></div>
+                    <div><label>Минимальный остаток</label><input id="mn" type="number" value="${product.min_stock}"></div>
+                </div>
+                <div class="box">
+                    Текущий остаток: ${fmt(product.quantity)} ${u(product)} ·
+                    ${product.below_min ? '<b>ниже минимума</b>' : 'в норме'}
+                </div>
+                ${foot('<button class="o" id="b">Назад</button>', '<button class="o" id="ord">Заказать у поставщика</button>', '<button id="s">Сохранить</button>')}
+            `);
+
+            $('#ps').onchange = event => go('card', {pid:event.target.value});
+            $('#b').onclick = () => go('admin');
+            $('#ord').onclick = () => go('order', {pid:product.id});
+
+            $('#s').onclick = async () => {
+                try {
+                    await api('/products/' + product.id, {
+                        method:'PUT',
+                        body:{
+                            name:$('#n').value,
+                            article:$('#a').value,
+                            price:+$('#pr').value,
+                            min_stock:+$('#mn').value
+                        }
+                    });
+                    go('card', {pid:product.id});
+                } catch (error) {
+                    fail(error);
+                }
+            };
+        } catch (error) {
+            show('Карточка товара', who(), foot('<button id="b">Назад</button>'));
+            fail(error);
+            $('#b').onclick = () => go('admin');
+        }
+    },
+
+    async supply() {
+        try {
+            const products = await api('/products');
+            const product = products.find(item => item.id == S.pid) || products[0];
+
+            if (!product) throw {msg:'В базе пока нет товаров'};
+            S.pid = product.id;
+
+            const orders = await api('/orders?only_open=true&product_id=' + product.id);
+            const order = orders[0];
+
+            show('Приём поставки', product.name, `
+                ${sel(products, 'ps', product.id)}
+                <div class="box">
+                    ${order ? `Заказано: <b>${fmt(order.quantity)} ${u(product)}</b> · ` : ''}Остаток на складе: <b>${fmt(product.quantity)} ${u(product)}</b>
+                </div>
+                <div>
+                    <label>Фактическое количество, ${u(product)}</label>
+                    <input id="q" type="number" min="1" style="max-width:300px" value="${order ? order.quantity : 1}">
+                </div>
+                <div class="hint" id="h"></div>
+                ${foot('<button class="o" id="c">Отмена</button>', '<button id="ok">Принять поставку</button>')}
+            `);
+
+            const updateHint = () => {
+                const quantity = Math.max(0, Number($('#q').value) || 0);
+                $('#h').textContent = `После подтверждения остаток обновится: ${fmt(product.quantity)} + ${fmt(quantity)} = ${fmt(product.quantity + quantity)} ${u(product)}`;
+            };
+
+            updateHint();
+            $('#q').oninput = updateHint;
+            $('#ps').onchange = event => go('supply', {pid:event.target.value});
+            $('#c').onclick = () => go('admin');
+
+            $('#ok').onclick = async () => {
+                try {
+                    await api('/supply', {
+                        body:{product_id:product.id, quantity:+$('#q').value, order_id:order ? order.id : null}
+                    });
+                    go('admin');
+                } catch (error) {
+                    fail(error);
+                }
+            };
+        } catch (error) {
+            show('Приём поставки', who(), foot('<button id="b">Назад</button>'));
+            fail(error);
+            $('#b').onclick = () => go('admin');
+        }
+    },
+
+    async order() {
+        try {
+            const products = await api('/products');
+            const product = products.find(item => item.id == S.pid) || products[0];
+
+            if (!product) throw {msg:'В базе пока нет товаров'};
+            S.pid = product.id;
+
+            show('Заказ поставщику', product.name, `
+                <div class="grid">
+                    ${sel(products, 'ps', product.id)}
+                    <div><label>Количество, ${u(product)}</label><input id="q" type="number" min="1" value="20"></div>
+                    <div><label>Сумма, руб.</label><input id="t" type="number" min="0" step="0.01"></div>
+                    <div><label>Статус</label><input id="st" value="Создан" readonly></div>
+                </div>
+                <div class="hint">Заказ создаёт администратор, дата создания и ID администратора проставляются автоматически</div>
+                ${foot('<button class="o" id="c">Отмена</button>', '<button id="ok">Сохранить заявку</button>')}
+            `);
+
+            // Сумма считается по цене товара, пока администратор не введёт свою
+            let manual = false;
+            const calc = () => {
+                if (!manual) {
+                    const total = (+$('#q').value || 0) * product.price;
+                    $('#t').value = Math.round(total * 100) / 100;
+                }
+            };
+
+            calc();
+            $('#q').oninput = calc;
+            $('#t').oninput = () => { manual = true; };
+            $('#ps').onchange = event => go('order', {pid:event.target.value});
+            $('#c').onclick = () => go('admin');
+
+            $('#ok').onclick = async () => {
+                const quantity = +$('#q').value;
+                const total = $('#t').value === '' ? null : +$('#t').value;
+
+                if (!(quantity > 0)) {
+                    $('#e').textContent = 'Укажите количество больше нуля';
+                    return;
+                }
+
+                try {
+                    const order = await api('/orders', {
+                        body:{product_id:product.id, quantity, total}
+                    });
+                    S.flash = `Заявка №${order.id} создана: ${order.product} — ${fmt(order.quantity)} ${u(product)}, ${fmt(order.total)} руб.`;
+                    go('admin');
+                } catch (error) {
+                    fail(error);
+                }
+            };
+        } catch (error) {
+            show('Заказ поставщику', who(), foot('<button id="b">Назад</button>'));
+            fail(error);
+            $('#b').onclick = () => go('admin');
+        }
+    },
+
+    async wo() {
+        try {
+            const products = await api('/products');
+            if (!products.length) throw {msg:'В базе пока нет товаров'};
+            S.pid = S.pid || products[0].id;
+
+            show('Списание товара', who(), `
+                <div class="grid">
+                    ${sel(products, 'ps', S.pid)}
+                    <div><label>Количество, шт.</label><input id="q" type="number" min="1" value="1"></div>
+                </div>
+                <div><label>Причина</label><input id="r" value="Истёк срок годности"></div>
+                <div class="hint">После подтверждения остаток на складе уменьшится</div>
+                ${foot('<button class="o" id="c">Отмена</button>', '<button id="ok">Списать</button>')}
+            `);
+
+            $('#c').onclick = () => go('admin');
+            $('#ok').onclick = async () => {
+                try {
+                    await api('/writeoff', {
+                        body:{
+                            product_id:+$('#ps').value,
+                            quantity:+$('#q').value,
+                            reason:$('#r').value
+                        }
+                    });
+                    go('admin');
+                } catch (error) {
+                    fail(error);
+                }
+            };
+        } catch (error) {
+            show('Списание товара', who(), foot('<button id="b">Назад</button>'));
+            fail(error);
+            $('#b').onclick = () => go('admin');
+        }
+    },
+
+    async reports() {
+        try {
+            const report = await api('/reports');
+            const maxQuantity = Math.max(1, ...report.sold.map(item => item.qty));
+
+            show('Отчёты', 'Период: ' + report.period, `
+                <div class="box">
+                    <b>Продано за период</b>
+                    <div class="bars">
+                        ${report.sold.map(item => `
+                            <span>${item.name.split(' ')[0]}</span>
+                            <span><span class="bar" style="width:${item.qty/maxQuantity*70}%"></span> ${fmt(item.qty)} шт.</span>
+                        `).join('') || 'За выбранный период продаж нет'}
+                    </div>
+                </div>
+                <div class="box">
+                    <b>Товары к заказу (остаток ниже минимума)</b>
+                    <div>
+                        ${report.to_order.map(product =>
+                            `${product.name} — ${fmt(product.quantity)} шт. (мин. ${fmt(product.minStock)})`
+                        ).join(' · ') || 'Всё в наличии'}
+                    </div>
+                </div>
+                ${foot('<button class="o" id="b">Назад</button>', '<button id="mk">Создать заказ</button>')}
+            `);
+
+            $('#b').onclick = () => go('admin');
+            $('#mk').onclick = () => {
+                const first = report.to_order[0];
+                if (!first) {
+                    $('#e').textContent = 'Нет товаров, которые нужно заказать';
+                    return;
+                }
+                go('order', {pid:first.id});
+            };
+        } catch (error) {
+            show('Отчёты', who(), foot('<button id="b">Назад</button>'));
+            fail(error);
+            $('#b').onclick = () => go('admin');
+        }
+    },
+
+    bye() {
+        T = null;
+        U = null;
+        S = {view:'bye'};
+        show('До встречи!', '', `
+            <div class="center">
+                <h2 style="margin:0 0 6px">Сеанс завершён</h2>
+                <div class="hint">Спасибо за работу!</div>
+                <br>
+                <button id="login">Войти снова</button>
+            </div>
+        `);
+        $('#login').onclick = () => go('login');
+    }
+};
+
+function go(view, extra = {}) {
+    S = {...S, ...extra, view};
+    Promise.resolve(V[view]()).catch(fail);
+}
+
+async function boot() {
+    V.load();
+
+    try {
+        await api('/health');
+        go('login');
+    } catch (error) {
+        show('Ошибка подключения', '', `
+            <div class="box warn card">
+                ${error.msg || 'Не удалось подключиться к серверу'}
+            </div>
+            ${foot('<button id="retry">Повторить</button>')}
+        `);
+        $('#retry').onclick = boot;
+    }
+}
+
+boot();
+</script>
+</body>
+</html>
