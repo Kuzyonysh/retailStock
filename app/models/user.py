@@ -34,6 +34,7 @@ class Cashier(User):
     def sellProduct(self,query):
         pass
 
+
 class Administrator(User):
     __mapper_args__ = {
         "polymorphic_identity": "admin"
